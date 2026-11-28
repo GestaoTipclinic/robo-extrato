@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Inserir extrato — TipClinic</title>
-<script src="vendor/xlsx.full.min.js?v=20261105c"></script>
-<script src="vendor/pdf.min.js?v=20261105c"></script>
-<script src="parser.js?v=20261105c"></script>
+<script src="vendor/xlsx.full.min.js?v=20261128a"></script>
+<script src="vendor/pdf.min.js?v=20261128a"></script>
+<script src="parser.js?v=20261128a"></script>
 <style>
   :root { --navy:#00427A; --ink:#1F2937; --muted:#5B6676; --line:#D9DEE5; --panel:#F7F9FC; --green:#2E9E5B; --red:#C0392B; --amber:#B45309; --amber-bg:#FFF4D6; }
   * { box-sizing:border-box; }
@@ -44,11 +44,15 @@
   kbd { background:#fff; border:1px solid #BFC7D2; border-bottom-width:2px; border-radius:4px; padding:1px 6px; font-family:inherit; font-size:12px; }
   .info2 { background:#E6EEF8; color:#0B2E4F; border-radius:6px; padding:9px 11px; margin-bottom:10px; font-size:13px; }
   .ja { font-size:10.5px; font-weight:700; color:#5B6676; background:#EEF1F5; border-radius:9px; padding:1px 7px; margin-left:6px; white-space:nowrap; }
+  input.desc { width:100%; font:inherit; border:1px solid transparent; border-radius:4px; padding:2px 4px; margin:-3px -5px; background:transparent; }
+  input.desc:hover, input.desc:focus { border-color:var(--line); background:#fff; outline:none; }
+  .orig { font-size:11px; color:var(--muted); margin-top:3px; }
+  .volta { border:1px solid var(--line); background:#fff; border-radius:4px; font-size:11px; padding:0 5px; cursor:pointer; color:var(--muted); }
   .hidden { display:none !important; }
 </style>
 </head>
 <body>
-<header><div class="in"><h1>Inserir extrato <span id="ver" style="font-size:11px;font-weight:400;opacity:.7">versão 05/11 (c)</span></h1><p>Envie o arquivo do banco. O robô arruma os lançamentos para você colar na planilha.</p></div></header>
+<header><div class="in"><h1>Inserir extrato <span id="ver" style="font-size:11px;font-weight:400;opacity:.7">versão 28/11</span></h1><p>Envie o arquivo do banco. O robô arruma os lançamentos para você colar na planilha.</p></div></header>
 <main>
   <section class="card">
     <h2><span class="n">1</span> Arquivo do extrato</h2>
@@ -68,6 +72,7 @@
     <div class="body">
       <p class="muted" style="margin-top:0">Desmarque o que não deve entrar. Use ± se uma entrada veio como saída (ou o contrário). A categoria e a divisão entre médicos são feitas na planilha.</p>
       <div id="jabox" class="info2 hidden"></div>
+      <div id="membox" class="info2 hidden"></div>
       <div class="tbl"><table><thead><tr><th style="width:28px"></th><th style="width:96px">Data</th><th>Descrição</th><th style="text-align:right">Valor</th></tr></thead><tbody id="rows"></tbody></table></div>
       <p class="muted" id="totals"></p>
     </div>
@@ -80,7 +85,7 @@
         <li>Clique em <b>② IR P/ LINHA VAZIA</b>.</li>
         <li>Aperte <kbd>Ctrl</kbd> + <kbd>V</kbd> (no Mac, <kbd>⌘</kbd> + <kbd>V</kbd>).</li>
       </ol>
-      <p style="margin:10px 0 0">Depois é só conferir: a descrição e a definição (receita/despesa) vêm preenchidas com o que você já usou antes para o mesmo texto do extrato. O que você corrigir na planilha é lembrado no próximo mês.</p>
+      <p style="margin:10px 0 0" id="doneNote">Depois é só conferir: a descrição e a definição (receita/despesa) vêm preenchidas com o que você já usou antes para o mesmo texto do extrato. O que você corrigir na planilha é lembrado no próximo mês.</p>
     </div>
   </section>
 </main>
@@ -90,6 +95,6 @@
   <label class="muted" style="margin-left:auto;white-space:nowrap"><input type="checkbox" id="en"> Excel em inglês</label>
 </div></div>
 <textarea id="clip" style="position:fixed;left:-9999px;top:0" aria-hidden="true"></textarea>
-<script src="inserir.js?v=20261105c"></script>
+<script src="inserir.js?v=20261128a"></script>
 </body>
 </html>

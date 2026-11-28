@@ -17,7 +17,17 @@
   const MES = +qs.get('m') || 0;                      // 1..12 quando aberto pelo botão de uma aba mensal
   const BANCO = (qs.get('b') || '').slice(0, 30);      // nome do banco (planilhas com mais de uma conta)
   const SERV = qs.get('s') !== '0';
-  const LEARN = qs.get('a') !== '0';                   // a=0: sem aprendizado (texto do extrato vai para DESCRIÇÃO; categorias em branco)                    // s=0: planilha sem a coluna SERVIÇO
+  const LEARN = qs.get('a') !== '0';                   // a=0: sem aprendizado (texto do extrato vai para DESCRIÇÃO; categorias em branco)
+  // memória de descrições (d=código da planilha, só com a=0): a descrição que a pessoa escreve aqui no robô fica guardada
+  // neste navegador e é usada de novo quando o texto do extrato for IDÊNTICO (sem adivinhar por semelhança).
+  // O texto original do extrato vai para a coluna oculta Z da aba do mês. Para desligar: tirar o d= do link na planilha
+  // ou pôr MEMORIA_LIGADA = false aqui.
+  const MEMORIA_LIGADA = true;
+  const MEM = MEMORIA_LIGADA && !LEARN ? (qs.get('d') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) : '';
+  const MEM_KEY = 'robo_desc_' + MEM.toLowerCase() + (BANCO ? '|' + P.norm(BANCO) : '');
+  const COL_ORIG = 26;                                  // Z: texto original do extrato (coluna oculta)
+  const chave = s => P.norm(String(s).replace(/\s+/g, ' '));
+  const memLer = () => (MEM && store.get(MEM_KEY)) || {};
   const ABA = MES ? P.MESES[MES - 1] + (BANCO ? ' · ' + BANCO : '') : '';
   if (MES) {
     document.querySelector('header p').textContent = 'Lançamentos de ' + ABA + ': envie o extrato' + (BANCO ? ' do ' + BANCO : ' do banco') + ', clique em Copiar e cole na aba do mês.';
@@ -129,13 +139,15 @@
     // extrato parcial: o que já está na aba (até o último dia lançado) vem desmarcado
     const sameMonth = MES && ATE !== null && S.month !== 'all' && +S.month.split('-')[1] === MES;
     const left = ATE_VALS.slice();
+    const memo = memLer();
     S.rows = rows.map((r, i) => {
       let ja = false;
       if (sameMonth) {
         if (r.date < ATE) ja = true;
         else if (r.date === ATE) { const k = left.indexOf(Math.round(r.value * 100)); if (k >= 0) { ja = true; left.splice(k, 1); } }
       }
-      return Object.assign({}, r, { id: i, on: !ja, ja });
+      const nome = memo[chave(r.desc)];
+      return Object.assign({}, r, { id: i, on: !ja, ja, orig: r.desc, name: nome || r.desc, auto: !!nome });
     });
     const nja = S.rows.filter(r => r.ja).length;
     const box = $('jabox');
@@ -145,12 +157,16 @@
         + (nja ? `Os <b>${nja}</b> lançamento(s) deste extrato que já estão lá foram desmarcados: vão só os novos.` : 'Nenhum lançamento deste extrato está lá ainda.')
         + ' Se algum estiver errado, marque ou desmarque na lista.';
     } else box.classList.add('hidden');
+    const nauto = S.rows.filter(r => r.auto && r.on).length;
+    $('membox').classList.toggle('hidden', !MEM);
+    if (MEM) $('membox').innerHTML = (nauto ? `<b>${nauto}</b> descrição(ões) já vieram com o nome que vocês usaram antes (texto do extrato idêntico). ` : '')
+      + 'Para dar outro nome, clique na descrição e escreva: o robô lembra nas próximas vezes. ↺ volta ao texto do extrato.';
     $('c3').classList.remove('hidden'); $('bar').classList.remove('hidden');
     render();
   }
   function render() {
     $('rows').innerHTML = S.rows.map(r => `<tr class="${r.on ? '' : 'off'}" data-id="${r.id}">
-      <td><input type="checkbox" ${r.on ? 'checked' : ''}></td><td>${br(r.date)}</td><td>${esc(r.desc)}${r.ja ? ' <span class="ja">já lançado</span>' : ''}</td>
+      <td><input type="checkbox" ${r.on ? 'checked' : ''}></td><td>${br(r.date)}</td><td>${MEM ? descCell(r) : esc(r.desc)}${r.ja ? ' <span class="ja">já lançado</span>' : ''}</td>
       <td class="v ${r.value < 0 ? 'neg' : 'pos'}">${money(r.value)}<button class="sign" title="Inverter entrada/saída">±</button></td></tr>`).join('');
     const on = S.rows.filter(r => r.on);
     const ent = on.filter(r => r.value > 0).reduce((a, r) => a + r.value, 0), sai = on.filter(r => r.value < 0).reduce((a, r) => a + r.value, 0);
@@ -159,9 +175,27 @@
     $('copy').textContent = on.length ? `Copiar ${on.length} lançamento(s)` : 'Nada selecionado';
     $('barinfo').textContent = MES ? 'Depois: na aba do mês, “▸ COLAR NA LINHA” e Ctrl+V' : 'Depois: na planilha, “② Ir p/ linha vazia” e Ctrl+V';
   }
+  function descCell(r) {
+    const mudou = chave(r.name) !== chave(r.orig);
+    return `<input class="desc" value="${esc(r.name)}" title="Escreva o nome que deve ir para a planilha">`
+      + (mudou ? `<div class="orig">extrato: ${esc(r.orig)} <button class="volta" title="Voltar ao texto do extrato">↺</button></div>` : '');
+  }
+  // trocar o nome de uma linha troca também as outras com o mesmo texto do extrato
+  function renomear(r, nome) {
+    const k = chave(r.orig);
+    S.rows.forEach(x => { if (chave(x.orig) === k) { x.name = nome; x.auto = false; } });
+    render();
+  }
+  $('rows').addEventListener('change', e => {
+    if (!e.target.classList.contains('desc')) return;
+    const r = S.rows[+e.target.closest('tr').dataset.id];
+    renomear(r, String(e.target.value).replace(/\s+/g, ' ').trim() || r.orig);
+  });
+  $('rows').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('desc')) e.target.blur(); });
   $('rows').addEventListener('click', e => {
     const tr = e.target.closest('tr'); if (!tr) return;
     const r = S.rows[+tr.dataset.id];
+    if (e.target.classList.contains('volta')) { renomear(r, r.orig); return; }
     if (e.target.classList.contains('sign')) r.value = -r.value;
     else if (e.target.type === 'checkbox') r.on = e.target.checked;
     else return;
@@ -173,8 +207,11 @@
   function buildMonthTSV() {
     const clean = s => String(s).replace(/[\t\r\n]+/g, ' ').trim().replace(/^[=+\-@]/, "'$&");
     const num = v => v.toFixed(2).replace('.', EN() ? '.' : ',');
-    if (!LEARN) return S.rows.filter(r => r.on).map(r => [iso(r.date), clean(r.desc), '', r.value < 0 ? num(r.value) : '',
-      r.value > 0 ? num(r.value) : ''].join('\t')).join('\r\n');
+    if (!LEARN) return S.rows.filter(r => r.on).map(r => {
+      const base = [iso(r.date), clean(MEM ? r.name : r.desc), '', r.value < 0 ? num(r.value) : '', r.value > 0 ? num(r.value) : ''];
+      // com memória: colunas H..Y vazias (a linha é nova, estão vazias) e o texto original do extrato na coluna Z
+      return (MEM ? base.concat(Array(COL_ORIG - 3 - base.length).fill(''), [clean(r.orig)]) : base).join('\t');
+    }).join('\r\n');
     return S.rows.filter(r => r.on).map(r => [iso(r.date), '=SUG_DESC', r.value < 0 ? '=SUG_DESP' : '', r.value < 0 ? num(r.value) : '',
       r.value > 0 ? num(r.value) : '', r.value > 0 ? '=SUG_REC' : ''].concat(SERV ? ['=SUG_SERV'] : [], [clean(r.desc)]).join('\t')).join('\r\n');
   }
@@ -197,9 +234,17 @@
     if (!ok) { const ta = $('clip'); ta.value = text; ta.select(); try { ok = document.execCommand('copy'); } catch (e) { ok = false; } }
     if (!ok) { $('msgs').insertAdjacentHTML('beforeend', '<div class="err">O navegador bloqueou a cópia. Tente de novo ou use outro navegador (Chrome ou Edge).</div>'); return; }
     const n = S.rows.filter(r => r.on).length;
+    if (MEM) {   // guarda só correspondência exata: texto do extrato -> nome escrito; voltar ao texto do extrato apaga
+      const memo = memLer();
+      S.rows.filter(r => r.on).forEach(r => { const k = chave(r.orig); if (chave(r.name) !== k) memo[k] = r.name; else delete memo[k]; });
+      store.set(MEM_KEY, memo);
+    }
     const cop = store.get('robo_copiados') || {}; cop[S.hash] = new Date().toLocaleString('pt-BR'); store.set('robo_copiados', cop);
     $('doneTitle').textContent = `✅ ${n} lançamento(s) copiados`;
     if (MES) $('doneSteps').innerHTML = `<li>Volte para a planilha, na aba <b>${(P.MESES[+S.month.split('-')[1] - 1] || P.MESES[MES - 1]) + (BANCO ? ' · ' + BANCO : '')}</b>.</li><li>Clique em <b>▸ COLAR NA LINHA…</b> (abaixo do botão verde).</li><li>Aperte <kbd>Ctrl</kbd> + <kbd>V</kbd> (no Mac, <kbd>⌘</kbd> + <kbd>V</kbd>).</li>`;
+    if (!LEARN) $('doneNote').textContent = MEM
+      ? 'Depois é só completar a despesa ou receita. Os nomes que você escreveu aqui no robô ficam guardados neste computador e voltam sozinhos quando o texto do extrato for igual.'
+      : 'Depois é só conferir e completar a despesa ou receita de cada lançamento.';
     $('done').classList.remove('hidden'); $('done').scrollIntoView({ behavior: 'smooth' });
     $('copy').textContent = 'Copiado ✓ — copiar de novo';
   });
