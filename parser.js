@@ -211,7 +211,8 @@
     }
     const typ = stat.find(x => H.type.test(x.name) && x.c !== map.date && x.c !== map.value);
     if (typ && typ.signs >= typ.filled * 0.8 && typ.filled) map.type = typ.c;
-    const descs = stat.filter(x => H.desc.test(x.name) && ![map.date, map.value, map.credit, map.debit, map.type].includes(x.c));
+    const notDesc = x => H.balance.test(x.name) || (x.filled && x.money / x.filled > 0.7);   // coluna de saldo/valores nunca é descrição
+    const descs = stat.filter(x => H.desc.test(x.name) && !notDesc(x) && ![map.date, map.value, map.credit, map.debit, map.type].includes(x.c));
     if (descs.length) {
       descs.sort((a, b) => b.txtLen - a.txtLen);
       map.desc = descs[0].c;
@@ -230,10 +231,17 @@
       if (cand) map.value = cand.c;
     }
     if (map.desc < 0) {
-      const cand = stat.filter(x => ![map.date, map.value, map.credit, map.debit, map.type].includes(x.c)).sort((a, b) => b.txtLen - a.txtLen)[0];
+      const cand = stat.filter(x => !notDesc(x) && ![map.date, map.value, map.credit, map.debit, map.type].includes(x.c)).sort((a, b) => b.txtLen - a.txtLen)[0];
       if (cand && cand.txtLen > 0) map.desc = cand.c;
     }
     return { header, body, map, ncol, headerRow: hdrIdx };
+  }
+
+  /** texto de uma célula de descrição; número/valor sozinho (ex.: saldo) não vale como descrição */
+  function cellText(v) {
+    if (typeof v === 'number') return '';
+    const t = cleanText(v);
+    return /[a-zà-ú]{2}/i.test(t) ? t : '';
   }
 
   function rowsFromTable(t, map, defaultYear) {
@@ -253,9 +261,9 @@
         const sg = signOf(r[map.type]);
         if (sg) val = sg * Math.abs(val);
       }
-      let desc = map.desc >= 0 ? cleanText(r[map.desc]) : '';
+      let desc = map.desc >= 0 ? cellText(r[map.desc]) : '';
       if (map.desc2 >= 0) {
-        const d2 = cleanText(r[map.desc2]);
+        const d2 = cellText(r[map.desc2]);
         if (d2 && norm(d2) !== norm(desc)) desc = desc ? d2 + ' - ' + desc : d2;
       }
       if (dt === null && val !== null && lastDate !== null && map.date >= 0 && (r[map.date] === '' || r[map.date] == null)) dt = lastDate;
@@ -293,6 +301,12 @@
   const MONEY_RE = /(?:^|\s)(\(?[-−–+]?\s?(?:R\$\s?)?[-−–]?\d{1,3}(?:\.\d{3})*,\d{2}\)?(?:\s?[-DC](?![a-zA-Z]))?)(?=\s|$)/g;
   const DATE_START = /^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{4}-\d{2}-\d{2}|\d{1,2}(?:\s+de)?\s+[a-zç]{3}[a-zç]*\.?(?:(?:\s+de)?\s+\d{4})?)(?=\s|$)/i;
 
+  /** tira valores (R$) da string; se não sobrar palavra de verdade, devolve '' (era só número/saldo) */
+  function textOnly(s) {
+    const t = cleanText(String(s == null ? '' : s).replace(MONEY_RE, ' ').replace(/(?:^|\s)[-−–+]?R\$(?=\s|$)/g, ' '));
+    return /[a-zà-ú]{2}/i.test(t) ? t : '';
+  }
+
   function pdfLinesToRows(lines, defaultYear) {
     const all = lines.join('\n');
     let docYear = defaultYear;
@@ -308,6 +322,9 @@
     const freq = {};
     lines.forEach(l => { const k = norm(cleanText(l)); if (k) freq[k] = (freq[k] || 0) + 1; });
     const NOISE = /cnpj|cpf|ouvidoria|extrato|agencia|conta:|pag(ina)?\.? ?\d|\d+ de \d+$|sac\b|www\.|http|@|\d{2}\/\d{2}\/\d{4}|^data\b|^descri|^historico|^valor/;
+    const SALDO_TXT = /saldo (anterior|do dia|final|inicial|disponivel|em conta|bloqueado|parcial|atual)|^saldo\b|^total\b|total de (entradas|saidas)|^resumo|^subtotal/;
+    let pending = [];        // linhas só de texto desde o último lançamento (podem ser a descrição do PRÓXIMO)
+    let saldoLabel = false;  // vimos "SALDO DO DIA" sozinho: o valor solto que vier logo depois é saldo, não lançamento
     for (let raw of lines) {
       const line = cleanText(raw);
       if (!line) continue;
@@ -317,31 +334,61 @@
       const moneys = [];
       let mm; MONEY_RE.lastIndex = 0;
       while ((mm = MONEY_RE.exec(rest))) moneys.push({ txt: mm[1], idx: mm.index + (mm[0].length - mm[1].length) });
-      if (dt !== null && !moneys.length) { curDate = dt; last = null; continue; }   // linha só com data (agrupador)
+      if (dt !== null && !moneys.length) {   // linha só com data (agrupador) — ou data + descrição sem valor
+        curDate = dt; last = null; pending = []; saldoLabel = false;
+        const t = textOnly(rest);
+        if (t && !SALDO_TXT.test(norm(t)) && !NOISE.test(norm(t))) pending.push(t);
+        else if (t && SALDO_TXT.test(norm(t))) saldoLabel = true;
+        continue;
+      }
       if (!moneys.length) {
-        // continuação de descrição
-        if (last && line.length < 60 && freq[nl] < 2 && !NOISE.test(nl) && !/saldo|total/.test(nl)) last.desc = cleanText(last.desc + ' ' + line);
-        else last = null;
+        // texto sem valor: continuação da descrição anterior OU descrição do próximo lançamento
+        if (/saldo|total/.test(nl)) {
+          // valor solto sem texto e logo abaixo "SALDO DO DIA": aquele valor era o saldo, não um lançamento
+          if (last && last._wait && last.desc === '' && SALDO_TXT.test(nl) && out[out.length - 1] === last) out.pop();
+          last = null; pending = []; saldoLabel = SALDO_TXT.test(nl); continue;
+        }
+        if (line.length < 60 && freq[nl] < 2 && !NOISE.test(nl)) {
+          if (last && last._wait) { last.desc = cleanText((last.desc ? last.desc + ' ' : '') + line); last._base = last.desc; continue; }   // descrição na linha de baixo
+          if (last) { last.desc = cleanText(last.desc + ' ' + line); if (last._cont) last._cont.push(line); }
+          pending.push(line);
+        } else { last = null; pending = []; }
         continue;
       }
       if (dt !== null) curDate = dt;   // linha de data com saldo do dia (ex.: Cora) também define a data do grupo
-      if (/saldo (anterior|do dia|final|inicial|disponivel|em conta|bloqueado)|^saldo\b|^total\b|total de (entradas|saidas)|^resumo|^subtotal/.test(norm(rest))) { last = null; continue; }
+      const restTxt = norm(textOnly(rest));
+      if (SALDO_TXT.test(norm(rest)) || SALDO_TXT.test(restTxt)) { last = null; pending = []; saldoLabel = false; continue; }
+      // linha só com valor logo depois de "SALDO DO DIA" sozinho: é o saldo
+      if (saldoLabel && !restTxt) { saldoLabel = false; last = null; pending = []; continue; }
+      saldoLabel = false;
       const useDate = dt !== null ? dt : curDate;
       if (useDate === null) continue;
       if (dt !== null) curDate = dt;
       let pick = moneys[0];
       if (moneys.length >= 2 && hasSaldoCol) pick = moneys[moneys.length - 2];
       let val = parseMoney(pick.txt);
-      if (val === null || val === 0) continue;
-      // palavras que indicam saída quando o PDF não mostra sinal
+      if (val === null || val === 0) { pending = []; continue; }
       let desc = cleanText(rest.slice(0, moneys[0].idx)
         .replace(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, '')        // CNPJ
         .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, '')               // CPF
         .replace(/\*{3}\.?\d{3}\.?\d{3}-?\*{2}/g, ''));                // CPF mascarado
-      if (!desc) desc = cleanText(rest.replace(pick.txt, ''));
-      out.push({ date: useDate, desc: desc || '(sem descrição)', value: val });
+      desc = textOnly(desc);
+      // sem texto antes do valor: NUNCA usar o que sobra da linha se for só número (é o saldo do dia)
+      if (!desc) desc = textOnly(rest);
+      let waitBelow = false;
+      if (!desc && pending.length) {
+        // a descrição veio na(s) linha(s) de cima: tira do lançamento anterior e usa neste
+        if (last && last._base != null) last.desc = cleanText([last._base].concat(last._cont.slice(0, last._cont.length - pending.length)).join(' '));
+        desc = cleanText(pending.join(' '));
+      } else if (!desc) waitBelow = true;   // a descrição pode vir na linha de baixo
+      if (last) { delete last._base; delete last._cont; last._wait = false; }
+      out.push({ date: useDate, desc: desc, value: val, _base: desc, _cont: [] });
       last = out[out.length - 1];
+      last._wait = waitBelow;
+      pending = [];
     }
+    // continuação: guarda as partes para poder devolver ao próximo lançamento
+    for (const r of out) { if (!r.desc) r.desc = '(sem descrição)'; delete r._base; delete r._cont; delete r._wait; }
     return out;
   }
 
